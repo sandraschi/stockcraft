@@ -30,7 +30,7 @@ StockCraft implements the **Pure-Rust ArtCraft** 3-tier containment harness:
 | Layer | Crate | Role |
 |---|---|---|
 | **L1 Core** | `crates/stockcraft-core` | SQLite WAL store, immutable movement ledger, integer-cent valuation, `craft-biz` event bus, and universal `Command` dispatch with zero-panic lint walls (`unwrap_used` / `expect_used` / `panic` denied). |
-| **L2 CLI + MCP** | `crates/stockcraft-mcp` | Single native `stockcraft` binary providing `clap` CLI subcommands (`--json`) and a JSON-RPC `2024-11-05` MCP stdio server (`mcp`) with zero Python/Node runtime dependencies. |
+| **L2 CLI + MCP** | `crates/stockcraft-mcp` | Single native `stockcraft` binary providing `clap` CLI subcommands (`--json`) and a JSON-RPC `2026-07-28` MCP stdio server (`mcp`) with zero Python/Node runtime dependencies. |
 | **L3 Desktop App** | `crates/stockcraft-app` | Native GPU-rendered `eframe`/`egui` 0.37 desktop workstation (`--db`, `--dark`, `--smoke`) invoking L1 directly in-process (zero HTTP/WebView2 overhead). |
 
 **Lineage**: Adapted from the Storytold ArtCraft pattern ([storytold/artcraft](https://github.com/storytold/artcraft)): one workspace, one command bus, headless-first CLI + MCP + native GUI.

@@ -5,7 +5,7 @@
 
 ## Architecture
 - **L1 (`stockcraft-core`)**: SQLite WAL schema (`items`, immutable `movements`, `stocktakes`, `stocktake_lines`, `pick_lists`, `pick_list_lines`, `lots`), integer-cent moving-average valuation, *Niederstwertprinzip* write-downs, reorder planning, CSV import/export, `Command` enum + `dispatch`, `craft-biz` bus integration, and MCP tool catalog (`tools()`).
-- **L2 (`stockcraft-mcp`)**: `stockcraft` binary offering both human/JSON CLI subcommands and a `2024-11-05` MCP stdio server (`25` tools).
+- **L2 (`stockcraft-mcp`)**: `stockcraft` binary offering both human/JSON CLI subcommands and a `2026-07-28` MCP stdio server (`25` tools).
 - **L3 (`stockcraft-app`)**: Native `egui 0.37` desktop app built on `craft-biz-ui` (`Shell` + `SuiteApp`) with 6 views, DE/EN i18n, light/dark themes, `Ctrl+K` command palette, `Signals` bus dock, embedded docs (`HELP.md`, `PRD.md`, `TOOLS.md`, `README.md`), and headless `--smoke` / `--screenshot` support.
 
 ## Today (v0.2.0 / Tier 5)

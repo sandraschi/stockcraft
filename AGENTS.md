@@ -7,7 +7,7 @@ Local-first inventory & light warehouse management craft app (*Lagerhaltung*, *W
 ## Layout
 
 - `crates/stockcraft-core` (L1): SQLite WAL inventory store, immutable `movements` ledger, moving-average valuation in integer cents, *Inventur* stocktakes, `pick_lists`, `craft-biz` bus inbox/outbox, `Command` dispatch, and `tools()` catalog.
-- `crates/stockcraft-mcp` (L2): `stockcraft` binary. CLI verbs map onto the same `dispatch` path as MCP `2024-11-05` stdio tools.
+- `crates/stockcraft-mcp` (L2): `stockcraft` binary. CLI verbs map onto the same `dispatch` path as MCP `2026-07-28` stdio tools.
 - `crates/stockcraft-app` (L3, `egui 0.37` via `craft-biz-ui`): `stockcraft-app` desktop window (`Shell` + `SuiteApp`). Mutations go through `dispatch`; reads use `Store`. Supports `--smoke`, `--screenshot PATH --view NAME`, `--lang de|en`, `--dark`, `--demo`.
 - Shared kernel: `../craft-biz` (`Money`, `Bus`, `mcp`, `craft-biz-ui`).
 
