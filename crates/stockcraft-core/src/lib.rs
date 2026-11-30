@@ -3,7 +3,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use chrono::Utc;
-use craft_biz::bus::Bus;
+use craft_biz::bus::{Bus, Event};
 use craft_biz::mcp::tool;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -1725,8 +1725,27 @@ pub fn inbox_drain(ctx: &Ctx<'_>) -> Result<Value> {
     let mut drained = 0usize;
     let mut rejected = 0usize;
     let mut created = Vec::new();
+    let mut moves = 0usize;
     for ev in pending {
         match ev.kind.as_str() {
+            "channel.sale_committed" | "channel.return_restocked" => {
+                match apply_channel_event(ctx.store, &ev) {
+                    Ok(n) => {
+                        let _ = bus.ack(APP, &ev.id);
+                        drained += 1;
+                        moves += n;
+                    }
+                    Err(reason) => {
+                        let _ = bus.reject(APP, &ev.id, &reason);
+                        rejected += 1;
+                    }
+                }
+            }
+            // Reservations are informational: stock moves when the sale commits.
+            "channel.stock_reserved" => {
+                let _ = bus.ack(APP, &ev.id);
+                drained += 1;
+            }
             "invoice.issued" | "bom.exported" => match parse_bus_lines(&ev.payload) {
                 Ok(lines) => {
                     let reference = ev
@@ -1763,7 +1782,92 @@ pub fn inbox_drain(ctx: &Ctx<'_>) -> Result<Value> {
         "drained": drained,
         "rejected": rejected,
         "pick_lists": created,
+        "stock_moves": moves,
     }))
+}
+
+/// Lines of a shop sale or return: a `lines` or `items` array, or one `sku`
+/// and `qty` (Amazon). A subscription's `plan_sku` counts only when it is a
+/// stocked item; most plans are services and move nothing.
+fn channel_lines(store: &Store, p: &Value) -> std::result::Result<Vec<PickLineInput>, String> {
+    if p.get("lines").or_else(|| p.get("items")).is_some() {
+        return parse_bus_lines(p);
+    }
+    if let Some(sku) = p.get("sku").and_then(Value::as_str) {
+        let qty = p
+            .get("qty")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| format!("sale of {sku} missing integer 'qty'"))?;
+        if qty <= 0 {
+            return Err(format!("sale of {sku} must have qty > 0"));
+        }
+        return Ok(vec![PickLineInput {
+            sku: sku.to_string(),
+            qty,
+        }]);
+    }
+    if let Some(plan) = p.get("plan_sku").and_then(Value::as_str) {
+        if store.get_item(plan).is_ok() {
+            return Ok(vec![PickLineInput {
+                sku: plan.to_string(),
+                qty: 1,
+            }]);
+        }
+        return Ok(Vec::new());
+    }
+    Err("event payload lists no 'lines', 'items' or 'sku'".into())
+}
+
+/// "webshopcraft W-1001": the movement reference of a shop event.
+fn channel_reference(ev: &Event) -> String {
+    let own = [
+        "receipt_no",
+        "order_no",
+        "order_number",
+        "amazon_order_id",
+        "sub_number",
+    ]
+    .iter()
+    .find_map(|k| ev.payload.get(*k).and_then(Value::as_str))
+    .unwrap_or(&ev.id);
+    format!("{} {own}", ev.source)
+}
+
+/// Applies `channel.sale_committed` (goods out) or `channel.return_restocked`
+/// (goods back in at the current average cost). Every line is checked first,
+/// so an unknown SKU or a shortfall moves nothing and the event is rejected
+/// with the counts; fix the stock and retry it. Returns the movements made.
+fn apply_channel_event(store: &Store, ev: &Event) -> std::result::Result<usize, String> {
+    let lines = channel_lines(store, &ev.payload)?;
+    let reference = channel_reference(ev);
+    let mut need: std::collections::BTreeMap<&str, i64> = std::collections::BTreeMap::new();
+    for l in &lines {
+        *need.entry(l.sku.as_str()).or_default() += l.qty;
+    }
+    let sale = ev.kind == "channel.sale_committed";
+    let mut cost = std::collections::BTreeMap::new();
+    for (sku, qty) in &need {
+        let item = store
+            .get_item(sku)
+            .map_err(|e| format!("{} for unknown SKU {sku}: {e}", ev.kind))?;
+        if sale && item.qty_on_hand < *qty {
+            return Err(format!(
+                "insufficient stock for {sku}: have {}, sold {qty}; correct the count and retry",
+                item.qty_on_hand
+            ));
+        }
+        cost.insert(*sku, item.unit_cost_cents);
+    }
+    for l in &lines {
+        let moved = if sale {
+            store.issue(&l.sku, l.qty, &reference)
+        } else {
+            let unit = cost.get(l.sku.as_str()).copied().unwrap_or_default();
+            store.receive(&l.sku, l.qty, unit, &reference)
+        };
+        moved.map_err(|e| e.to_string())?;
+    }
+    Ok(lines.len())
 }
 
 pub fn tools() -> Vec<Value> {
@@ -2118,6 +2222,83 @@ mod tests {
         let lists = store.list_pick_lists()?;
         assert_eq!(lists.len(), 1);
         assert_eq!(lists[0].reference, "INV-2026-01");
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn inbox_drain_moves_stock_for_shop_sales_and_returns() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "stockcraft-shop-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let store = Store::open_in_memory()?;
+        let csv = "sku,name,ean,unit,location,qty_on_hand,min_stock,unit_cost_cents,ekr_account\n\
+                   MUG-01,Mug,4001,pc,A-01,10,2,400,1600\n\
+                   TEE-01,Tee,4002,pc,A-02,1,2,900,1600\n";
+        assert_eq!(store.import_csv(csv)?, 2);
+        let bus = Bus::new(&dir);
+        let emit = |source: &str, kind: &str, payload: Value| {
+            let _ = bus.emit(source, "stockcraft", kind, payload);
+        };
+        emit(
+            "webshopcraft",
+            "channel.sale_committed",
+            json!({"order_no": "W-1", "items": [{"sku": "MUG-01", "qty": 2}]}),
+        );
+        emit(
+            "amazonshopcraft",
+            "channel.sale_committed",
+            json!({"amazon_order_id": "A-1", "sku": "MUG-01", "qty": 1}),
+        );
+        // Two mugs and two tees: the tee is short, so neither line moves.
+        emit(
+            "shopcraft",
+            "channel.sale_committed",
+            json!({"receipt_no": "R-1", "lines": [{"sku": "MUG-01", "qty": 2}, {"sku": "TEE-01", "qty": 2}]}),
+        );
+        emit(
+            "shopcraft",
+            "channel.return_restocked",
+            json!({"receipt_no": "R-0", "lines": [{"sku": "MUG-01", "qty": 1}]}),
+        );
+        emit(
+            "subshopcraft",
+            "channel.sale_committed",
+            json!({"sub_number": "S-1", "plan_sku": "PLAN-PRO"}),
+        );
+        emit(
+            "webshopcraft",
+            "channel.stock_reserved",
+            json!({"order_no": "W-2"}),
+        );
+        emit(
+            "webshopcraft",
+            "channel.sale_committed",
+            json!({"order_no": "W-3"}),
+        );
+        let ctx = Ctx {
+            store: &store,
+            bus: Some(&bus),
+        };
+        let out = dispatch(&ctx, Command::InboxDrain)?;
+        assert_eq!(out["drained"], 5);
+        assert_eq!(out["rejected"], 2);
+        assert_eq!(out["stock_moves"], 3);
+        // 10 - 2 - 1 + 1 returned
+        assert_eq!(store.get_item("MUG-01")?.qty_on_hand, 8);
+        assert_eq!(store.get_item("MUG-01")?.unit_cost_cents, 400);
+        assert_eq!(store.get_item("TEE-01")?.qty_on_hand, 1);
+        let failed = bus
+            .history(APP, craft_biz::bus::EventState::Failed, 10)
+            .map_err(|e| StockError::Invalid(e.to_string()))?;
+        assert!(failed.iter().any(|e| e
+            .error
+            .as_deref()
+            .is_some_and(|r| r.contains("insufficient stock for TEE-01"))));
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }

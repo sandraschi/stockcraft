@@ -22,6 +22,7 @@ Replaces the inventory/stock core of **inFlow, Sortly, Zoho Inventory, Katana (p
 - **Moving-Average Valuation**: Integer-cent inventory valuation without floating-point drift.
 - ***Meldebestand* & *Inventur***: Low-stock reorder alerts and full stocktake (*Inventur*) sessions.
 - **Domino Event Bus**: Emits `stock.low`, `stock.cogs_booked`, and `stock.inventory_adjusted` on the `craft-biz` bus.
+  Drains its inbox: `invoice.issued` and `bom.exported` become pick lists; ShopCraft's `channel.sale_committed` issues stock and `channel.return_restocked` takes it back at the current average cost (every line is checked first, so an unknown SKU or a shortfall moves nothing and the event is rejected with the counts); `channel.stock_reserved` is acknowledged.
 
 ## The Craft App Standard (3-Tier ArtCraft Architecture)
 
