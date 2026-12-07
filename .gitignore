@@ -4,3 +4,7 @@
 *.db
 *.db-wal
 *.db-shm
+
+# editor and agent backup files
+*.bak-*
+*.bak_*
