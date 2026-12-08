@@ -1,5 +1,17 @@
 # StockCraft PRD
 
+## Part 1: What StockCraft Is (For Founders & Friends)
+
+If your small business sells physical products, spare parts, or kits, you need to know two things at all times: what is actually sitting on the shelf right now, and what is about to run out before you disappoint a customer.
+
+**StockCraft** is a local-first, offline-friendly inventory and light warehouse ledger. It tracks your catalog of items, incoming deliveries, outgoing sales, returns, and low-stock alerts on your own computer — replacing expensive cloud inventory subscriptions with one fast, reliable local ledger that connects cleanly to your shop and invoicing apps.
+
+**What StockCraft deliberately does not do:** It is built for small workshops, studios, and online shops, not giant multi-continent logistics warehouses, and it never places supplier purchase orders without your confirmation.
+
+---
+
+## Part 2: Engineering & Acceptance Specification
+
 ## Purpose
 `stockcraft` is the local-first, offline-capable inventory and light warehouse management app (*Lagerhaltung*) in the Back-Office Craft Suite. It replaces cloud SaaS tools such as Sortly, Katana Inventory, inFlow, Cin7 Core, and Billbee-Lager with a single local SQLite WAL ledger, CLI/MCP server, and native `egui` workstation.
 
