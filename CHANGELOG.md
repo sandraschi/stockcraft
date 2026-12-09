@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- The last English-only and German-only texts in the app window follow the language switch: the stocktake page and nav entry, the reverse and stocktake confirmations, the pick-list line count and the titles of scan, pick, count, bus and demo runs.
+
 ## 0.3.0 (2026-11-15) - Tier 6
 - Added USB-HID barcode/EAN & SKU scan (`stock_scan` MCP tool, `stockcraft scan` CLI, and live Barcode/EAN scan bar in `stockcraft-app`).
 - Added `StockCraft` to `craft-showcase` (`web/data/all-apps.json`, `web/index.html`, and interactive `StockCraft` tab in `craft-showcase-wasm`).

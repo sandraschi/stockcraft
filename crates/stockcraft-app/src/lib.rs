@@ -144,7 +144,7 @@ impl SuiteApp for StockApp {
             NavEntry::new("S", f.t("Lagerbestand", "Inventory")).group(f.t("Lager", "Warehouse")),
             NavEntry::new("M", f.t("Bewegungen", "Movements")),
             NavEntry::new("P", f.t("Kommissionierung", "Pick lists")),
-            NavEntry::new("I", "Inventur"),
+            NavEntry::new("I", f.t("Inventur", "Stocktake")),
             NavEntry::new("L", f.t("Chargen & MHD", "Lots & MHD")),
             NavEntry::new("!", f.t("Meldebestand", "Low stock")),
         ];
@@ -373,7 +373,7 @@ impl StockApp {
                 if self.items.is_empty()
                     && widgets::primary(ui, f.t("Demo laden", "Seed demo")).clicked()
                 {
-                    f.run("Demo", "stock_seed", json!({}));
+                    f.run(f.t("Demo", "Demo"), "stock_seed", json!({}));
                 }
             },
         );
@@ -422,8 +422,9 @@ impl StockApp {
                     && !self.scan_code.trim().is_empty()
                 {
                     let code = self.scan_code.trim().to_string();
+                    let label = format!("{} {code}", f.t("Scannen", "Scan"));
                     f.run(
-                        format!("Scan {code}"),
+                        label,
                         "stock_scan",
                         json!({ "code": code, "action": self.scan_action, "qty": 1 }),
                     );
@@ -561,8 +562,13 @@ impl StockApp {
                             ui.label(&mv.reference);
                             if !mv.stornoed && mv.kind != "storno" {
                                 if ui.small_button("Storno").clicked() {
+                                    let question = if f.lang_de {
+                                        format!("Bewegung #{} ({}) stornieren?", mv.id, mv.sku)
+                                    } else {
+                                        format!("Reverse movement #{} ({})?", mv.id, mv.sku)
+                                    };
                                     f.run_confirm(
-                                        format!("Movement #{} ({}) stornieren?", mv.id, mv.sku),
+                                        question,
                                         "Storno",
                                         "stock_storno",
                                         json!({ "movement_id": mv.id, "reason": "UI Storno" }),
@@ -588,7 +594,11 @@ impl StockApp {
             ),
             |ui| {
                 if widgets::primary(ui, f.t("Bus-Eingang prüfen", "Drain bus inbox")).clicked() {
-                    f.run("Bus drain", "stock_inbox_drain", json!({}));
+                    f.run(
+                        f.t("Bus-Eingang", "Bus drain"),
+                        "stock_inbox_drain",
+                        json!({}),
+                    );
                 }
             },
         );
@@ -621,12 +631,12 @@ impl StockApp {
                         Tone::Ok
                     };
                     widgets::pill(ui, &pl.status, tone);
-                    ui.label(format!("{} lines", pl.line_count));
+                    ui.label(format!("{} {}", pl.line_count, f.t("Zeilen", "lines")));
                     if pl.status == "open"
                         && ui.small_button(f.t("Ausbuchen", "Commit pick")).clicked()
                     {
                         f.run(
-                            "Commit pick",
+                            f.t("Ausbuchen", "Commit pick"),
                             "stock_pick_commit",
                             json!({ "pick_list_id": pl.id }),
                         );
@@ -675,27 +685,33 @@ impl StockApp {
     fn view_inventur(&mut self, ui: &mut Ui, f: &mut Frame) {
         widgets::page_header(
             ui,
-            "Inventur",
+            f.t("Inventur", "Stocktake"),
             f.t(
                 "Stichtagszählung und Differenzbuchung",
                 "Physical stocktake and variance posting",
             ),
             |ui| {
                 if self.active_inventur_id.is_none()
-                    && widgets::primary(ui, f.t("Inventur starten", "Start Inventur")).clicked()
+                    && widgets::primary(ui, f.t("Inventur starten", "Start stocktake")).clicked()
                 {
                     f.run(
-                        "Start Inventur",
+                        f.t("Inventur starten", "Start stocktake"),
                         "stock_inventur_start",
                         json!({ "note": "Inventur" }),
                     );
                 }
                 if let Some(id) = self.active_inventur_id {
-                    if widgets::danger(ui, f.t("Inventur abschließen", "Commit Inventur")).clicked()
+                    if widgets::danger(ui, f.t("Inventur abschließen", "Commit stocktake"))
+                        .clicked()
                     {
+                        let question = if f.lang_de {
+                            format!("Inventur #{id} abschließen und Differenzen buchen?")
+                        } else {
+                            format!("Commit stocktake #{id} and post the differences?")
+                        };
                         f.run_confirm(
-                            format!("Inventur #{id} abschließen und Differenzen buchen?"),
-                            "Commit Inventur",
+                            question,
+                            f.t("Inventur abschließen", "Commit stocktake"),
                             "stock_inventur_commit",
                             json!({ "stocktake_id": id }),
                         );
@@ -733,7 +749,7 @@ impl StockApp {
                     if ui.small_button(f.t("Speichern", "Save")).clicked() {
                         if let Ok(counted) = buf.trim().parse::<i64>() {
                             f.run(
-                                "Count",
+                                f.t("Zählung", "Count"),
                                 "stock_inventur_count",
                                 json!({ "stocktake_id": id, "sku": line.sku, "counted_qty": counted }),
                             );
