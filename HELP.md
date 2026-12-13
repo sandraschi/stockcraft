@@ -1,3 +1,92 @@
+# StockCraft Help
+
+## Get Started
+
+StockCraft is inventory and light warehouse management (Lagerhaltung) for small workshops,
+studios and online shops. Values are integer cents, and every movement goes into a ledger that
+cannot be edited.
+
+### First steps
+
+1. **Start the window with demo data**: `stockcraft-app --demo`.
+2. **Create a SKU** with + New SKU: code, name, bin, unit and Meldebestand (minimum stock).
+3. **Receive stock** with Receive: quantity and unit cost; the average cost updates itself.
+4. **Issue stock** with Issue, or let pick lists from invoices do it.
+5. **Watch Low stock** and run a reorder plan.
+
+## Functions
+
+- **Articles (SKUs)** with EAN, unit, bin, minimum stock and EKR inventory account.
+- **Receiving** with moving-average cost; **issuing** that never goes below zero; **bin
+  transfers**.
+- **Storno** for corrections; movements are never edited or deleted.
+- **Lots and best-before dates (MHD)** in first-expired-first-out order.
+- **Pick lists** from invoices (BillCraft) and bills of materials (ModCraft).
+- **Inventur** (stocktake) with counted quantities and booked differences.
+- **Write-downs** (Niederstwertprinzip) and **reorder plans**.
+- **CSV import and export**, and **barcode scanning** with any USB scanner.
+
+## Usage (GUI, CLI & MCP)
+
+### In the window
+
+Views: Inventory, Movements, Pick lists, Stocktake, Lots & MHD and Low stock. The top bar has
++ New SKU, Receive and Issue; Ctrl+K builds a form for every tool.
+
+### CLI
+
+```powershell
+stockcraft receive BOLT-M6 200 --cost-cents 12 --reference PO-2026-01
+stockcraft issue BOLT-M6 25 --reference ORD-104
+stockcraft reorder-plan
+```
+
+Add `--json` for machine-readable output and `--db <PATH>` for another database.
+
+### MCP
+
+`stockcraft mcp` serves 25 `stock_*` tools (`stock_receive`, `stock_issue`, `stock_pick_commit`,
+`stock_inventur_commit` and the rest; full list in `docs/TOOLS.md`).
+
+## Tips & Tricks
+
+- Scan barcodes into Inventory, then Barcode / EAN: Lookup, +1 Receive or -1 Issue.
+- Set a Meldebestand on every SKU you must not run out of.
+- Give every receipt and issue a reference (order or invoice number); it makes the ledger
+  readable.
+- Check Lots & MHD weekly; lots expiring within 30 days are marked.
+- Seed demo data in a separate database (`--db`) to try things out.
+
+## Common Pitfalls & Safety
+
+- **Movements cannot be changed or deleted.** Correct a mistake with a Storno; a movement can be
+  reversed only once.
+- **Issuing more than is on hand is refused.** Receive first.
+- **Write-ups are refused**; a write-down cannot be undone except by a new receipt.
+- **Bus events go to BuchCraft and TaskCraft** (cost of goods, inventory changes, low stock);
+  those apps book or file them when their inbox is drained.
+- **StockCraft never places purchase orders**; a reorder plan is a suggestion.
+- **One database file**: `%LOCALAPPDATA%\stockcraft\stockcraft.db` (or `STOCKCRAFT_DB`).
+
+## Planned Extensions
+
+No open items in `docs/TIERED_PLAN.md` (as of 2026-12-13).
+
+## Other Crafts
+
+- **BillCraft** invoices (`invoice.issued`) and **ModCraft** bills of materials (`bom.exported`)
+  become pick lists.
+- **BuchCraft** receives cost of goods (`stock.cogs_booked`) and inventory changes
+  (`stock.inventory_adjusted`).
+- **TaskCraft** receives low stock (`stock.low`) and reorder requests.
+- **ShopCraft** and other sales channels send sales and returns (`channel.sale_committed`,
+  `channel.return_restocked`).
+- **SMBCraft** embeds StockCraft as its catalogue and stock.
+
+## Reference
+
+The guide that follows was the whole of this file before 2026-12-13 and is kept as it was.
+
 # StockCraft User Guide & Reference (`HELP.md`)
 
 `stockcraft` is the local-first, offline-capable inventory and light warehouse management app (*Lagerhaltung*) in the Back-Office Craft Suite. All stock valuations use integer cents (`i64`) and all movements are recorded in an immutable SQLite WAL ledger.
