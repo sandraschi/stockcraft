@@ -63,8 +63,9 @@ Add `--json` for machine-readable output and `--db <PATH>` for another database.
   reversed only once.
 - **Issuing more than is on hand is refused.** Receive first.
 - **Write-ups are refused**; a write-down cannot be undone except by a new receipt.
-- **Bus events go to BuchCraft and TaskCraft** (cost of goods, inventory changes, low stock);
-  those apps book or file them when their inbox is drained.
+- **Sent is not booked.** StockCraft sends cost of goods, inventory changes and low stock to
+  BuchCraft and TaskCraft, but those apps do not apply these events yet (as of 2026-12-13); book
+  and file them by hand.
 - **StockCraft never places purchase orders**; a reorder plan is a suggestion.
 - **One database file**: `%LOCALAPPDATA%\stockcraft\stockcraft.db` (or `STOCKCRAFT_DB`).
 
@@ -76,9 +77,9 @@ No open items in `docs/TIERED_PLAN.md` (as of 2026-12-13).
 
 - **BillCraft** invoices (`invoice.issued`) and **ModCraft** bills of materials (`bom.exported`)
   become pick lists.
-- **BuchCraft** receives cost of goods (`stock.cogs_booked`) and inventory changes
-  (`stock.inventory_adjusted`).
-- **TaskCraft** receives low stock (`stock.low`) and reorder requests.
+- **BuchCraft** is sent cost of goods (`stock.cogs_booked`) and inventory changes
+  (`stock.inventory_adjusted`); it does not apply them yet.
+- **TaskCraft** is sent low stock (`stock.low`) and reorder requests; it does not apply them yet.
 - **ShopCraft** and other sales channels send sales and returns (`channel.sale_committed`,
   `channel.return_restocked`).
 - **SMBCraft** embeds StockCraft as its catalogue and stock.
