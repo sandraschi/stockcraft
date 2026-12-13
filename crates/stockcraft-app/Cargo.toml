@@ -17,7 +17,7 @@ path = "src/main.rs"
 [dependencies]
 stockcraft-core = { path = "../stockcraft-core" }
 craft-biz.workspace = true
-craft-biz-ui = { path = "../../../craft-biz/crates/craft-biz-ui" }
+craft-biz-ui = { git = "https://github.com/sandraschi/craft-biz", tag = "v0.3.0" }
 serde_json.workspace = true
 eframe = "0.37"
 egui = "0.37"
