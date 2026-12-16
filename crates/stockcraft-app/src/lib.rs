@@ -76,15 +76,10 @@ impl StockApp {
 }
 
 impl SuiteApp for StockApp {
-
     /// HELP.md (Get Started, Usage, Tips & Tricks, Pitfalls & Safety, Planned
-
     /// Extensions) for the tabbed Help Center.
-
     fn help_md(&self) -> Option<&'static str> {
-
         Some(include_str!("../../../HELP.md"))
-
     }
 
     fn name(&self) -> &'static str {
