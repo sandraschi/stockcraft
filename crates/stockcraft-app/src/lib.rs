@@ -7,6 +7,8 @@ use craft_biz::Money;
 use craft_biz_ui::app::{AppMenus, Frame, NavEntry, Shell, SuiteApp, Wiring};
 use craft_biz_ui::help::{AppInfo, Doc};
 use craft_biz_ui::menu::{Item, Menu};
+use craft_biz_ui::resource::{Action, Column, Resource, ResourceState};
+use craft_biz_ui::table::Cell;
 use craft_biz_ui::theme::Tone;
 use craft_biz_ui::widgets::{self, Kpi};
 use egui::{Grid, RichText, ScrollArea, Ui};
@@ -23,6 +25,8 @@ pub struct StockApp {
     bus: Bus,
     db_path: PathBuf,
     items: Vec<StockItem>,
+    /// `items` as JSON rows for the inventory resource screen.
+    item_rows: Vec<Value>,
     movements: Vec<Movement>,
     low: Vec<StockItem>,
     lots: Vec<Lot>,
@@ -48,6 +52,7 @@ impl StockApp {
             bus,
             db_path: path.to_path_buf(),
             items: Vec::new(),
+            item_rows: Vec::new(),
             movements: Vec::new(),
             low: Vec::new(),
             lots: Vec::new(),
@@ -109,6 +114,11 @@ impl SuiteApp for StockApp {
 
     fn reload(&mut self) -> Result<(), String> {
         self.items = self.store.list_items().map_err(|e| e.to_string())?;
+        self.item_rows = self
+            .items
+            .iter()
+            .filter_map(|i| serde_json::to_value(i).ok())
+            .collect();
         self.movements = self.store.list_movements(60).map_err(|e| e.to_string())?;
         self.low = self.store.low_alerts().map_err(|e| e.to_string())?;
         self.lots = self.store.list_lots(None).map_err(|e| e.to_string())?;
@@ -183,6 +193,20 @@ impl SuiteApp for StockApp {
             4 => self.view_lots(ui, f),
             _ => self.view_low_alerts(ui, f),
         }
+    }
+
+    fn has_detail(&self, view: usize) -> bool {
+        view == 0 && self.selected_sku.is_some()
+    }
+
+    fn detail(&mut self, ui: &mut Ui, view: usize, f: &mut Frame) -> bool {
+        if view != 0 {
+            return false;
+        }
+        let st = ResourceState {
+            selected: self.selected_sku.clone(),
+        };
+        Self::items_resource(f).detail(ui, &self.item_rows, &st, f)
     }
 
     fn top_actions(&mut self, ui: &mut Ui, f: &mut Frame) {
@@ -409,7 +433,7 @@ impl StockApp {
         ui.add_space(10.0);
 
         widgets::card(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(f.t("Scanner (EAN/SKU):", "Barcode / EAN:")).strong());
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut self.scan_code)
@@ -452,65 +476,64 @@ impl StockApp {
             return;
         }
 
-        let needle = f.search.trim().to_ascii_lowercase();
-        widgets::card(ui, |ui| {
-            ScrollArea::vertical().show(ui, |ui| {
-                Grid::new("stock_items_grid")
-                    .striped(true)
-                    .spacing([14.0, 6.0])
-                    .show(ui, |ui| {
-                        for hdr in [
-                            "SKU",
-                            f.t("Bezeichnung", "Name"),
-                            f.t("Lagerort", "Bin"),
-                            f.t("Bestand", "Qty"),
-                            "Min",
-                            f.t("Ø-Preis", "Avg Cost"),
-                            f.t("Wert", "Value"),
-                            f.t("Aktion", "Action"),
-                        ] {
-                            ui.label(RichText::new(hdr).strong());
-                        }
-                        ui.end_row();
+        let res = Self::items_resource(f);
+        let mut st = ResourceState {
+            selected: self.selected_sku.clone(),
+        };
+        widgets::card(ui, |ui| res.show(ui, &self.item_rows, &mut st, f));
+        self.selected_sku = st.selected;
+    }
 
-                        for it in &self.items {
-                            if !needle.is_empty()
-                                && !it.sku.to_ascii_lowercase().contains(&needle)
-                                && !it.name.to_ascii_lowercase().contains(&needle)
-                                && !it.location.to_ascii_lowercase().contains(&needle)
-                            {
-                                continue;
-                            }
-                            let selected = self.selected_sku.as_deref() == Some(it.sku.as_str());
-                            if ui.selectable_label(selected, &it.sku).clicked() {
-                                self.selected_sku = Some(it.sku.clone());
-                            }
-                            ui.label(&it.name);
-                            ui.label(&it.location);
-                            let qty_txt = format!("{} {}", it.qty_on_hand, it.unit);
-                            if it.min_stock > 0 && it.qty_on_hand <= it.min_stock {
-                                widgets::pill(ui, &qty_txt, Tone::Warn);
-                            } else {
-                                ui.label(qty_txt);
-                            }
-                            ui.label(it.min_stock.to_string());
-                            ui.label(Money::from_cents(it.unit_cost_cents).format_de());
-                            let total =
-                                Money::from_cents(it.qty_on_hand * it.unit_cost_cents).format_de();
-                            widgets::money(ui, &total, false);
-                            ui.horizontal(|ui| {
-                                if ui.small_button("+").clicked() {
-                                    f.form("stock_receive", &[("sku", &it.sku)]);
-                                }
-                                if ui.small_button("-").clicked() {
-                                    f.form("stock_issue", &[("sku", &it.sku)]);
-                                }
-                            });
-                            ui.end_row();
+    /// The inventory as a resource: columns, and the tools offered for the
+    /// selected SKU (toolbar, detail pane, double-click = edit).
+    fn items_resource(f: &Frame) -> Resource {
+        Resource::new("stock.items", "sku")
+            .column(Column::new("sku", "SKU").mono().weight(1.5))
+            .column(Column::new("name", f.t("Bezeichnung", "Name")).weight(2.2))
+            .column(Column::new("location", f.t("Lagerort", "Bin")).prio(1))
+            .column(
+                Column::new("qty_on_hand", f.t("Bestand", "Qty"))
+                    .int()
+                    .cell(|r| {
+                        let qty = r["qty_on_hand"].as_i64().unwrap_or(0);
+                        let min = r["min_stock"].as_i64().unwrap_or(0);
+                        let text = format!("{qty} {}", r["unit"].as_str().unwrap_or(""));
+                        if min > 0 && qty <= min {
+                            Cell::Pill(text, Tone::Warn)
+                        } else {
+                            Cell::Text(text)
                         }
-                    });
-            });
-        });
+                    }),
+            )
+            .column(Column::new("min_stock", "Min").int().prio(2))
+            .column(Column::new("unit_cost_cents", f.t("Ø-Preis", "Avg Cost")).cents())
+            .column(
+                Column::new("value_cents", f.t("Wert", "Value"))
+                    .cents()
+                    .cell(|r| {
+                        let value = r["qty_on_hand"]
+                            .as_i64()
+                            .unwrap_or(0)
+                            .saturating_mul(r["unit_cost_cents"].as_i64().unwrap_or(0));
+                        Cell::Money(Money::from_cents(value).format_de())
+                    }),
+            )
+            .action(Action::form(f.t("Wareneingang", "Receive"), "stock_receive").arg("sku", "sku"))
+            .action(Action::form(f.t("Warenausgang", "Issue"), "stock_issue").arg("sku", "sku"))
+            .action(Action::form(f.t("Umlagern", "Transfer"), "stock_transfer").arg("sku", "sku"))
+            .action(
+                Action::form(f.t("Bearbeiten", "Edit"), "stock_item_upsert")
+                    .args(&[
+                        "sku",
+                        "name",
+                        "ean",
+                        "unit",
+                        "location",
+                        "min_stock",
+                        "ekr_account",
+                    ])
+                    .on_open(),
+            )
     }
 
     fn view_movements(&mut self, ui: &mut Ui, f: &mut Frame) {
@@ -929,9 +952,9 @@ mod tests {
         ),
         ("stock_list", "Inventory view"),
         ("stock_item_upsert", "Top bar + New SKU / File > New SKU"),
-        ("stock_receive", "Top bar Receive + Inventory + button"),
-        ("stock_issue", "Top bar Issue + Inventory - button"),
-        ("stock_transfer", "Stock > Transfer bin..."),
+        ("stock_receive", "Top bar Receive + Inventory row action"),
+        ("stock_issue", "Top bar Issue + Inventory row action"),
+        ("stock_transfer", "Stock > Transfer bin... + Inventory row action"),
         ("stock_storno", "Movements view Storno button"),
         ("stock_movements", "Movements view"),
         ("stock_low_alerts", "Low Stock view"),

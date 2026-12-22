@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Inventory view runs on the shared `craft_biz_ui::resource` screen: sortable columns, Copy CSV, row count, a detail pane for the selected SKU, Receive / Issue / Transfer / Edit for the selected row (toolbar and detail pane), double-click to edit. The inline + and - buttons per row are gone. The scanner bar wraps in a narrow window. craft-biz and craft-biz-ui are pinned to craft-biz main at 9ac8a8b until its next tag.
 - The last English-only and German-only texts in the app window follow the language switch: the stocktake page and nav entry, the reverse and stocktake confirmations, the pick-list line count and the titles of scan, pick, count, bus and demo runs.
 
 ## 0.3.0 (2026-11-15) - Tier 6

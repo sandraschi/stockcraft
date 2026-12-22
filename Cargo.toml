@@ -10,7 +10,7 @@ authors = ["sandraschi fleet"]
 repository = "https://github.com/sandraschi/stockcraft"
 
 [workspace.dependencies]
-craft-biz = { git = "https://github.com/sandraschi/craft-biz", tag = "v0.3.7" }
+craft-biz = { git = "https://github.com/sandraschi/craft-biz", rev = "9ac8a8b20d6522b6f31eb1a272f6ed86fb5de7d1" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 chrono = { version = "0.4", default-features = false, features = ["std", "serde", "clock"] }
