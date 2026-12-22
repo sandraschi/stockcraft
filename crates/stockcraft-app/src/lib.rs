@@ -954,7 +954,10 @@ mod tests {
         ("stock_item_upsert", "Top bar + New SKU / File > New SKU"),
         ("stock_receive", "Top bar Receive + Inventory row action"),
         ("stock_issue", "Top bar Issue + Inventory row action"),
-        ("stock_transfer", "Stock > Transfer bin... + Inventory row action"),
+        (
+            "stock_transfer",
+            "Stock > Transfer bin... + Inventory row action",
+        ),
         ("stock_storno", "Movements view Storno button"),
         ("stock_movements", "Movements view"),
         ("stock_low_alerts", "Low Stock view"),
