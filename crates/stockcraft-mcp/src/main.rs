@@ -145,6 +145,37 @@ enum Cmd {
         #[arg(long)]
         emit_bus: bool,
     },
+    /// Days of cover, order dates and proposed quantities from the sales history.
+    Forecast {
+        /// One item; all items when left out.
+        sku: Option<String>,
+    },
+    /// Show an item's reorder settings; options that are given are changed first.
+    ItemPlanning {
+        sku: String,
+        #[arg(long)]
+        lead_time_days: Option<i64>,
+        #[arg(long)]
+        pack_size: Option<i64>,
+        #[arg(long)]
+        supplier: Option<String>,
+        #[arg(long)]
+        cover_days: Option<i64>,
+        #[arg(long)]
+        safety_days: Option<i64>,
+        /// sale, part or consumable.
+        #[arg(long)]
+        purpose: Option<String>,
+        #[arg(long)]
+        group: Option<String>,
+    },
+    /// Public holidays and shopping seasons of Austria (AT) or Germany (DE).
+    Calendar {
+        #[arg(long, default_value = "AT")]
+        country: String,
+        #[arg(long)]
+        year: Option<i32>,
+    },
     /// USB-HID barcode/EAN or SKU scan: lookup, receive, or issue by code.
     Scan {
         code: String,
@@ -350,6 +381,27 @@ fn main() -> ExitCode {
             reason,
         },
         Cmd::ReorderPlan { emit_bus } => Command::ReorderPlan { emit_bus },
+        Cmd::Forecast { sku } => Command::Forecast { sku },
+        Cmd::ItemPlanning {
+            sku,
+            lead_time_days,
+            pack_size,
+            supplier,
+            cover_days,
+            safety_days,
+            purpose,
+            group,
+        } => Command::ItemPlanning {
+            sku,
+            lead_time_days,
+            pack_size,
+            supplier,
+            cover_days,
+            safety_days,
+            purpose,
+            group,
+        },
+        Cmd::Calendar { country, year } => Command::Calendar { country, year },
         Cmd::Scan {
             code,
             action,

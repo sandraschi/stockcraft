@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- New: days of cover. `stockcraft forecast` (tool `stock_forecast`, Stock > Days of cover and order dates) shows per item the units sold per day, the day the stock runs out, the day to order by and a proposed quantity in whole packs, most urgent first. The rate counts only days on which the item was in stock, and reversed issues are not sales. An item in stock on fewer than 7 days gets no rate and no proposal. Season and campaigns are not considered yet.
+- New: reorder settings per item, `stockcraft item-planning` (tool `stock_item_planning`): lead time, pack size, supplier, days one order should cover, safety days, purpose (sale, part, consumable) and group.
+- New: `stockcraft calendar` (tool `stock_calendar`): nationwide public holidays and shopping seasons of Austria and Germany for a year, with Easter computed. School holidays and holidays of single federal states are not included.
 - Every stock change is saved whole or not at all: goods in, goods out, transfer, reversal, lot receipt, write-down, stocktake commit, pick-list commit and each shop sale or return from the bus. A failure halfway no longer leaves a quantity changed without its ledger line, and a shop sale that fails on a later line moves no line.
 - Reversing a goods receipt or an issue now also takes its value back, so the average cost and the stock value are what they were before the reversed movement.
 - When the app, the CLI and the MCP server have the same file open, a write waits up to five seconds for the other program instead of failing at once, and reads the quantity only after it has the lock.
