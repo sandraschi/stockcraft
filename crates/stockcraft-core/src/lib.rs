@@ -129,6 +129,9 @@ impl Store {
             }
         }
         let conn = Connection::open(path)?;
+        // The app, the CLI and the MCP server may have the file open together:
+        // wait for the other writer instead of failing at once.
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         let s = Self { conn };
@@ -142,6 +145,35 @@ impl Store {
         let s = Self { conn };
         s.migrate()?;
         Ok(s)
+    }
+
+    /// Runs `work` as one write: all of it is saved, or none of it. The write
+    /// lock is taken before anything is read, so a second program waits and
+    /// then sees this write, instead of computing from a stale quantity. A
+    /// call made inside another `write` joins the outer one.
+    pub fn write<T>(&self, work: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.write_with(work, StockError::from)
+    }
+
+    fn write_with<T, E>(
+        &self,
+        work: impl FnOnce() -> std::result::Result<T, E>,
+        db_err: impl Fn(rusqlite::Error) -> E,
+    ) -> std::result::Result<T, E> {
+        if !self.conn.is_autocommit() {
+            return work();
+        }
+        self.conn
+            .execute_batch("BEGIN IMMEDIATE")
+            .map_err(&db_err)?;
+        let done = work().and_then(|v| {
+            self.conn.execute_batch("COMMIT").map_err(&db_err)?;
+            Ok(v)
+        });
+        if done.is_err() && !self.conn.is_autocommit() {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+        done
     }
 
     fn migrate(&self) -> Result<()> {
@@ -373,28 +405,24 @@ impl Store {
         if unit_cost_cents < 0 {
             return Err(StockError::Invalid("unit_cost_cents must be >= 0".into()));
         }
-        let item = self.get_item(sku)?;
-        let old_val = item.qty_on_hand * item.unit_cost_cents;
-        let add_val = qty * unit_cost_cents;
-        let new_qty = item.qty_on_hand + qty;
-        let new_avg = if new_qty > 0 {
-            (old_val + add_val) / new_qty
-        } else {
-            unit_cost_cents
-        };
+        self.write(|| {
+            let item = self.get_item(sku)?;
+            let new_qty = item.qty_on_hand + qty;
+            let new_avg = average_after(&item, qty, unit_cost_cents);
 
-        let now = Utc::now().to_rfc3339();
-        self.conn.execute(
-            "UPDATE items SET qty_on_hand = ?1, unit_cost_cents = ?2 WHERE sku = ?3",
-            params![new_qty, new_avg, item.sku],
-        )?;
-        self.conn.execute(
-            "INSERT INTO movements (created_at, sku, kind, qty_delta, unit_cost_cents, location, reference)
-             VALUES (?1, ?2, 'GoodsIn', ?3, ?4, ?5, ?6)",
-            params![now, item.sku, qty, unit_cost_cents, item.location, reference.trim()],
-        )?;
-        let id = self.conn.last_insert_rowid();
-        self.get_movement(id)
+            let now = Utc::now().to_rfc3339();
+            self.conn.execute(
+                "UPDATE items SET qty_on_hand = ?1, unit_cost_cents = ?2 WHERE sku = ?3",
+                params![new_qty, new_avg, item.sku],
+            )?;
+            self.conn.execute(
+                "INSERT INTO movements (created_at, sku, kind, qty_delta, unit_cost_cents, location, reference)
+                 VALUES (?1, ?2, 'GoodsIn', ?3, ?4, ?5, ?6)",
+                params![now, item.sku, qty, unit_cost_cents, item.location, reference.trim()],
+            )?;
+            let id = self.conn.last_insert_rowid();
+            self.get_movement(id)
+        })
     }
 
     /// Warenausgang: deducts quantity at current moving-average cost.
@@ -402,27 +430,29 @@ impl Store {
         if qty <= 0 {
             return Err(StockError::Invalid("issue qty must be > 0".into()));
         }
-        let item = self.get_item(sku)?;
-        if item.qty_on_hand < qty {
-            return Err(StockError::InsufficientStock {
-                sku: item.sku,
-                have: item.qty_on_hand,
-                need: qty,
-            });
-        }
-        let new_qty = item.qty_on_hand - qty;
-        let now = Utc::now().to_rfc3339();
-        self.conn.execute(
-            "UPDATE items SET qty_on_hand = ?1 WHERE sku = ?2",
-            params![new_qty, item.sku],
-        )?;
-        self.conn.execute(
-            "INSERT INTO movements (created_at, sku, kind, qty_delta, unit_cost_cents, location, reference)
-             VALUES (?1, ?2, 'GoodsOut', ?3, ?4, ?5, ?6)",
-            params![now, item.sku, -qty, item.unit_cost_cents, item.location, reference.trim()],
-        )?;
-        let id = self.conn.last_insert_rowid();
-        self.get_movement(id)
+        self.write(|| {
+            let item = self.get_item(sku)?;
+            if item.qty_on_hand < qty {
+                return Err(StockError::InsufficientStock {
+                    sku: item.sku,
+                    have: item.qty_on_hand,
+                    need: qty,
+                });
+            }
+            let new_qty = item.qty_on_hand - qty;
+            let now = Utc::now().to_rfc3339();
+            self.conn.execute(
+                "UPDATE items SET qty_on_hand = ?1 WHERE sku = ?2",
+                params![new_qty, item.sku],
+            )?;
+            self.conn.execute(
+                "INSERT INTO movements (created_at, sku, kind, qty_delta, unit_cost_cents, location, reference)
+                 VALUES (?1, ?2, 'GoodsOut', ?3, ?4, ?5, ?6)",
+                params![now, item.sku, -qty, item.unit_cost_cents, item.location, reference.trim()],
+            )?;
+            let id = self.conn.last_insert_rowid();
+            self.get_movement(id)
+        })
     }
 
     /// Umlagerung: moves item to a new bin location and logs a 0-delta Transfer event.
@@ -431,28 +461,34 @@ impl Store {
         if to_loc.is_empty() {
             return Err(StockError::Invalid("to_location must not be empty".into()));
         }
-        let item = self.get_item(sku)?;
-        let now = Utc::now().to_rfc3339();
-        self.conn.execute(
-            "UPDATE items SET location = ?1 WHERE sku = ?2",
-            params![to_loc, item.sku],
-        )?;
-        let note = if reference.trim().is_empty() {
-            format!("{} -> {to_loc}", item.location)
-        } else {
-            format!("{} -> {to_loc} ({})", item.location, reference.trim())
-        };
-        self.conn.execute(
-            "INSERT INTO movements (created_at, sku, kind, qty_delta, unit_cost_cents, location, reference)
-             VALUES (?1, ?2, 'Transfer', 0, ?3, ?4, ?5)",
-            params![now, item.sku, item.unit_cost_cents, to_loc, note],
-        )?;
-        let id = self.conn.last_insert_rowid();
-        self.get_movement(id)
+        self.write(|| {
+            let item = self.get_item(sku)?;
+            let now = Utc::now().to_rfc3339();
+            self.conn.execute(
+                "UPDATE items SET location = ?1 WHERE sku = ?2",
+                params![to_loc, item.sku],
+            )?;
+            let note = if reference.trim().is_empty() {
+                format!("{} -> {to_loc}", item.location)
+            } else {
+                format!("{} -> {to_loc} ({})", item.location, reference.trim())
+            };
+            self.conn.execute(
+                "INSERT INTO movements (created_at, sku, kind, qty_delta, unit_cost_cents, location, reference)
+                 VALUES (?1, ?2, 'Transfer', 0, ?3, ?4, ?5)",
+                params![now, item.sku, item.unit_cost_cents, to_loc, note],
+            )?;
+            let id = self.conn.last_insert_rowid();
+            self.get_movement(id)
+        })
     }
 
     /// Reverses a movement via a linked Storno row (original row stays untouched).
     pub fn storno(&self, movement_id: i64, reason: &str) -> Result<Movement> {
+        self.write(|| self.storno_in_write(movement_id, reason))
+    }
+
+    fn storno_in_write(&self, movement_id: i64, reason: &str) -> Result<Movement> {
         let orig = self.get_movement(movement_id)?;
         if orig.storno_of.is_some() {
             return Err(StockError::Invalid("cannot storno a storno entry".into()));
@@ -478,9 +514,15 @@ impl Store {
         } else {
             format!("Storno #{movement_id}: {}", reason.trim())
         };
+        // Taking back a receipt or an issue also takes its value back, so the
+        // average cost is what it would be had the movement never happened.
+        let new_avg = match orig.kind.as_str() {
+            "GoodsIn" | "GoodsOut" => average_after(&item, rev_delta, orig.unit_cost_cents),
+            _ => item.unit_cost_cents,
+        };
         self.conn.execute(
-            "UPDATE items SET qty_on_hand = ?1 WHERE sku = ?2",
-            params![new_qty, item.sku],
+            "UPDATE items SET qty_on_hand = ?1, unit_cost_cents = ?2 WHERE sku = ?3",
+            params![new_qty, new_avg, item.sku],
         )?;
         self.conn.execute(
             "INSERT INTO movements (created_at, sku, kind, qty_delta, unit_cost_cents, location, reference, storno_of)
@@ -635,6 +677,10 @@ impl Store {
     }
 
     pub fn inventur_commit(&self, stocktake_id: i64) -> Result<(i64, i64)> {
+        self.write(|| self.inventur_commit_in_write(stocktake_id))
+    }
+
+    fn inventur_commit_in_write(&self, stocktake_id: i64) -> Result<(i64, i64)> {
         let committed: Option<String> = self
             .conn
             .query_row(
@@ -846,6 +892,10 @@ impl Store {
     }
 
     pub fn commit_pick_list(&self, pick_list_id: i64) -> Result<PickList> {
+        self.write(|| self.commit_pick_list_in_write(pick_list_id))
+    }
+
+    fn commit_pick_list_in_write(&self, pick_list_id: i64) -> Result<PickList> {
         let pl = self.get_pick_list(pick_list_id)?;
         if pl.status != "open" {
             return Err(StockError::Invalid(format!(
@@ -900,6 +950,20 @@ impl Store {
     }
 
     pub fn receive_lot(
+        &self,
+        sku: &str,
+        qty: i64,
+        unit_cost_cents: i64,
+        lot_no: &str,
+        expires_at: &str,
+        reference: &str,
+    ) -> Result<(Movement, Lot)> {
+        self.write(|| {
+            self.receive_lot_in_write(sku, qty, unit_cost_cents, lot_no, expires_at, reference)
+        })
+    }
+
+    fn receive_lot_in_write(
         &self,
         sku: &str,
         qty: i64,
@@ -1020,6 +1084,10 @@ impl Store {
     }
 
     pub fn writedown(&self, sku: &str, new_cost_cents: i64, reason: &str) -> Result<Movement> {
+        self.write(|| self.writedown_in_write(sku, new_cost_cents, reason))
+    }
+
+    fn writedown_in_write(&self, sku: &str, new_cost_cents: i64, reason: &str) -> Result<Movement> {
         if new_cost_cents < 0 {
             return Err(StockError::Invalid("new_cost_cents must be >= 0".into()));
         }
@@ -1147,6 +1215,21 @@ impl Store {
             count += 1;
         }
         Ok(count)
+    }
+}
+
+/// Average unit cost after `qty_delta` units worth `unit_cost_cents` each
+/// enter (positive) or leave (negative) the stock. With nothing left, or when
+/// rounding has used up the value, the current average stays.
+fn average_after(item: &Item, qty_delta: i64, unit_cost_cents: i64) -> i64 {
+    let new_qty = item.qty_on_hand + qty_delta;
+    let value = item.qty_on_hand * item.unit_cost_cents + qty_delta * unit_cost_cents;
+    if new_qty > 0 && value >= 0 {
+        value / new_qty
+    } else if item.qty_on_hand == 0 && qty_delta > 0 {
+        unit_cost_cents
+    } else {
+        item.unit_cost_cents
     }
 }
 
@@ -1838,6 +1921,12 @@ fn channel_reference(ev: &Event) -> String {
 /// so an unknown SKU or a shortfall moves nothing and the event is rejected
 /// with the counts; fix the stock and retry it. Returns the movements made.
 fn apply_channel_event(store: &Store, ev: &Event) -> std::result::Result<usize, String> {
+    // One write for the whole event: a failure on a later line leaves no
+    // earlier line of it in the stock.
+    store.write_with(|| apply_channel_lines(store, ev), |e| e.to_string())
+}
+
+fn apply_channel_lines(store: &Store, ev: &Event) -> std::result::Result<usize, String> {
     let lines = channel_lines(store, &ev.payload)?;
     let reference = channel_reference(ev);
     let mut need: std::collections::BTreeMap<&str, i64> = std::collections::BTreeMap::new();
@@ -2108,6 +2197,133 @@ mod tests {
         assert_eq!(mv.qty_delta, -5);
         assert_eq!(mv.unit_cost_cents, 150);
         assert_eq!(store.total_valuation_cents()?, 15 * 150);
+        Ok(())
+    }
+
+    /// Makes the ledger insert fail for references that contain "CRASH", the
+    /// way a full disk or a killed process would between the two statements.
+    fn break_ledger_for_crash_references(store: &Store) -> Result<()> {
+        store.conn.execute_batch(
+            "CREATE TEMP TRIGGER crash_between_statements BEFORE INSERT ON movements
+             WHEN NEW.reference LIKE '%CRASH%'
+             BEGIN SELECT RAISE(ABORT, 'simulated crash'); END;",
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_write_that_fails_halfway_changes_nothing() -> Result<()> {
+        let store = Store::open_in_memory()?;
+        store.upsert_item("SKU-T", "Relay", "", "pcs", "A-01", 0, "1600")?;
+        let first = store.receive("SKU-T", 10, 100, "PO-1")?;
+        store.issue("SKU-T", 2, "ORD-1")?;
+        break_ledger_for_crash_references(&store)?;
+        let before = store.get_item("SKU-T")?;
+        let ledger = store.list_movements(100)?.len();
+
+        assert!(store.receive("SKU-T", 5, 300, "PO-CRASH").is_err());
+        assert!(store.issue("SKU-T", 3, "ORD-CRASH").is_err());
+        assert!(store.transfer("SKU-T", "Z-99", "CRASH").is_err());
+        assert!(store.storno(first.id, "CRASH").is_err());
+        assert!(store
+            .receive_lot("SKU-T", 4, 100, "L1", "", "PO-CRASH")
+            .is_err());
+
+        let after = store.get_item("SKU-T")?;
+        assert_eq!(after.qty_on_hand, before.qty_on_hand);
+        assert_eq!(after.unit_cost_cents, before.unit_cost_cents);
+        assert_eq!(after.location, before.location);
+        assert_eq!(store.list_movements(100)?.len(), ledger);
+        assert!(store.list_lots(Some("SKU-T"))?.is_empty());
+        // The store is usable afterwards: no write was left open.
+        store.receive("SKU-T", 1, 100, "PO-2")?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_shop_sale_that_fails_on_its_second_line_moves_no_line() -> Result<()> {
+        let store = Store::open_in_memory()?;
+        store.upsert_item("A", "First", "", "pcs", "A-01", 0, "1600")?;
+        store.upsert_item("B", "Second", "", "pcs", "A-02", 0, "1600")?;
+        store.receive("A", 5, 100, "PO-1")?;
+        store.receive("B", 5, 100, "PO-1")?;
+        store.conn.execute_batch(
+            "CREATE TEMP TRIGGER fail_on_b BEFORE INSERT ON movements
+             WHEN NEW.sku = 'B' AND NEW.kind = 'GoodsOut'
+             BEGIN SELECT RAISE(ABORT, 'simulated crash'); END;",
+        )?;
+        let ev = Event {
+            id: "ev-1".into(),
+            kind: "channel.sale_committed".into(),
+            source: "webshopcraft".into(),
+            payload: json!({ "order_no": "W-1", "lines": [
+                { "sku": "A", "qty": 2 }, { "sku": "B", "qty": 2 } ] }),
+            target: APP.into(),
+            created: Utc::now().to_rfc3339(),
+            error: None,
+        };
+        assert!(apply_channel_event(&store, &ev).is_err());
+        assert_eq!(store.get_item("A")?.qty_on_hand, 5);
+        assert_eq!(store.get_item("B")?.qty_on_hand, 5);
+        Ok(())
+    }
+
+    #[test]
+    fn reversing_a_receipt_restores_the_average_cost_and_valuation() -> Result<()> {
+        let store = Store::open_in_memory()?;
+        store.upsert_item("SKU-V", "Valve", "", "pcs", "A-01", 0, "1600")?;
+        store.receive("SKU-V", 10, 100, "PO-1")?;
+        let before = store.get_item("SKU-V")?;
+        let value_before = store.total_valuation_cents()?;
+
+        let dear = store.receive("SKU-V", 10, 300, "PO-2 wrong price")?;
+        assert!(store.get_item("SKU-V")?.unit_cost_cents > before.unit_cost_cents);
+        store.storno(dear.id, "wrong price")?;
+
+        let after = store.get_item("SKU-V")?;
+        assert_eq!(after.qty_on_hand, before.qty_on_hand);
+        assert_eq!(after.unit_cost_cents, before.unit_cost_cents);
+        assert_eq!(store.total_valuation_cents()?, value_before);
+        Ok(())
+    }
+
+    #[test]
+    fn reversing_an_issue_puts_the_goods_back_at_their_issue_cost() -> Result<()> {
+        let store = Store::open_in_memory()?;
+        store.upsert_item("SKU-W", "Washer", "", "pcs", "A-01", 0, "1600")?;
+        store.receive("SKU-W", 10, 100, "PO-1")?;
+        let out = store.issue("SKU-W", 4, "ORD-1")?;
+        store.receive("SKU-W", 6, 300, "PO-2")?;
+        let value_before = store.total_valuation_cents()?;
+        store.storno(out.id, "order cancelled")?;
+        // Four units worth 100 each came back; the value grows by that and
+        // by no more, apart from what whole-cent rounding takes.
+        let grown = store.total_valuation_cents()? - value_before;
+        assert!((400 - 16..=400).contains(&grown), "grew by {grown}");
+        Ok(())
+    }
+
+    #[test]
+    fn two_programs_on_one_file_do_not_lose_each_others_movements() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "stockcraft-two-programs-{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let path = dir.join("stock.db");
+        let app = Store::open(&path)?;
+        let agent = Store::open(&path)?;
+        app.upsert_item("SKU-P", "Pump", "", "pcs", "A-01", 0, "1600")?;
+        app.receive("SKU-P", 10, 100, "PO-1")?;
+        // The agent's write is open while the app tries to issue.
+        agent.conn.execute_batch("BEGIN IMMEDIATE")?;
+        app.conn
+            .busy_timeout(std::time::Duration::from_millis(50))?;
+        assert!(app.issue("SKU-P", 3, "ORD-APP").is_err());
+        agent.conn.execute_batch("ROLLBACK")?;
+        agent.issue("SKU-P", 4, "ORD-AGENT")?;
+        app.issue("SKU-P", 3, "ORD-APP")?;
+        assert_eq!(agent.get_item("SKU-P")?.qty_on_hand, 3);
         Ok(())
     }
 

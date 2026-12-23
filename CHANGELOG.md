@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Every stock change is saved whole or not at all: goods in, goods out, transfer, reversal, lot receipt, write-down, stocktake commit, pick-list commit and each shop sale or return from the bus. A failure halfway no longer leaves a quantity changed without its ledger line, and a shop sale that fails on a later line moves no line.
+- Reversing a goods receipt or an issue now also takes its value back, so the average cost and the stock value are what they were before the reversed movement.
+- When the app, the CLI and the MCP server have the same file open, a write waits up to five seconds for the other program instead of failing at once, and reads the quantity only after it has the lock.
 - Inventory view runs on the shared `craft_biz_ui::resource` screen: sortable columns, Copy CSV, row count, a detail pane for the selected SKU, Receive / Issue / Transfer / Edit for the selected row (toolbar and detail pane), double-click to edit. The inline + and - buttons per row are gone. The scanner bar wraps in a narrow window. craft-biz and craft-biz-ui are at v0.3.9.
 - The last English-only and German-only texts in the app window follow the language switch: the stocktake page and nav entry, the reverse and stocktake confirmations, the pick-list line count and the titles of scan, pick, count, bus and demo runs.
 
