@@ -96,6 +96,26 @@ pub enum Command {
     ReorderPlan {
         emit_bus: bool,
     },
+    /// Days of cover and order dates, for one item or all.
+    Forecast {
+        sku: Option<String>,
+    },
+    /// Reads an item's reorder settings; fields that are given are changed first.
+    ItemPlanning {
+        sku: String,
+        lead_time_days: Option<i64>,
+        pack_size: Option<i64>,
+        supplier: Option<String>,
+        cover_days: Option<i64>,
+        safety_days: Option<i64>,
+        purpose: Option<String>,
+        group: Option<String>,
+    },
+    /// Public holidays and shopping seasons of a country and year.
+    Calendar {
+        country: String,
+        year: Option<i32>,
+    },
     Scan {
         code: String,
         action: String,
@@ -117,6 +137,10 @@ fn opt_str(args: &Value, key: &str, default: &str) -> String {
         .and_then(Value::as_str)
         .unwrap_or(default)
         .to_string()
+}
+
+fn opt_text(args: &Value, key: &str) -> Option<String> {
+    args.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
 fn req_i64(args: &Value, key: &str) -> Result<i64> {
@@ -234,6 +258,26 @@ impl Command {
                     .get("emit_bus")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+            }),
+            "stock_forecast" => Ok(Self::Forecast {
+                sku: opt_text(args, "sku"),
+            }),
+            "stock_item_planning" => Ok(Self::ItemPlanning {
+                sku: req_str(args, "sku")?,
+                lead_time_days: args.get("lead_time_days").and_then(Value::as_i64),
+                pack_size: args.get("pack_size").and_then(Value::as_i64),
+                supplier: opt_text(args, "supplier"),
+                cover_days: args.get("cover_days").and_then(Value::as_i64),
+                safety_days: args.get("safety_days").and_then(Value::as_i64),
+                purpose: opt_text(args, "purpose"),
+                group: opt_text(args, "group"),
+            }),
+            "stock_calendar" => Ok(Self::Calendar {
+                country: opt_str(args, "country", "AT"),
+                year: args
+                    .get("year")
+                    .and_then(Value::as_i64)
+                    .and_then(|y| i32::try_from(y).ok()),
             }),
             "stock_scan" => Ok(Self::Scan {
                 code: req_str(args, "code")?,
@@ -480,6 +524,57 @@ pub fn dispatch(ctx: &Ctx<'_>, cmd: Command) -> Result<Value> {
             Ok(json!({
                 "reorder_items": plan,
                 "total_estimated_cents": total_estimated_cents,
+            }))
+        }
+        Command::Forecast { sku } => {
+            let today = chrono::Utc::now().date_naive();
+            let lines = ctx.store.forecast(today, sku.as_deref())?;
+            let due = lines
+                .iter()
+                .filter(|l| matches!(l.status.as_str(), "out" | "order_now" | "order_soon"))
+                .count();
+            Ok(json!({
+                "as_of": today.to_string(),
+                "to_order": due,
+                "items": lines,
+                "basis": "Units sold per day in stock over the last 28 days (90 when the item was in stock on fewer than 7 of them). Season and campaigns are not yet considered.",
+            }))
+        }
+        Command::ItemPlanning {
+            sku,
+            lead_time_days,
+            pack_size,
+            supplier,
+            cover_days,
+            safety_days,
+            purpose,
+            group,
+        } => {
+            let mut p = ctx.store.planning(&sku)?;
+            let before = p.clone();
+            p.lead_time_days = lead_time_days.unwrap_or(p.lead_time_days);
+            p.pack_size = pack_size.unwrap_or(p.pack_size);
+            p.supplier = supplier.unwrap_or(p.supplier);
+            p.cover_days = cover_days.unwrap_or(p.cover_days);
+            p.safety_days = safety_days.unwrap_or(p.safety_days);
+            p.purpose = purpose.unwrap_or(p.purpose);
+            p.group = group.unwrap_or(p.group);
+            let changed = p != before;
+            let planning = if changed {
+                ctx.store.set_planning(&p)?
+            } else {
+                p
+            };
+            Ok(json!({ "planning": planning, "changed": changed }))
+        }
+        Command::Calendar { country, year } => {
+            use chrono::Datelike;
+            let year = year.unwrap_or_else(|| chrono::Utc::now().year());
+            Ok(json!({
+                "country": country.trim().to_ascii_uppercase(),
+                "year": year,
+                "days": crate::calendar(&country, year)?,
+                "note": "Nationwide public holidays and shopping seasons. Holidays of single federal states and school holidays are not included.",
             }))
         }
         Command::Scan {

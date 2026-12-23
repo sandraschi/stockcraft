@@ -324,6 +324,21 @@ impl SuiteApp for StockApp {
                     ),
                     Item::sep(),
                     Item::action("stock.reorder", f.t("Bestellvorschlag", "Reorder plan")),
+                    Item::action(
+                        "stock.forecast",
+                        f.t(
+                            "Reichweite und Bestelltermine",
+                            "Days of cover and order dates",
+                        ),
+                    ),
+                    Item::action(
+                        "stock.planning",
+                        f.t("Bestellparameter...", "Reorder settings..."),
+                    ),
+                    Item::action(
+                        "stock.calendar",
+                        f.t("Feiertage und Saisonen...", "Holidays and seasons..."),
+                    ),
                     Item::action("stock.drain", f.t("Bus-Eingang prüfen", "Drain bus inbox")),
                 ],
             )],
@@ -343,6 +358,9 @@ impl SuiteApp for StockApp {
             "stock.transfer" => f.form("stock_transfer", &[]),
             "stock.writedown" => f.form("stock_writedown", &[]),
             "stock.reorder" => f.run_show("stock_reorder_plan", json!({ "emit_bus": false })),
+            "stock.forecast" => f.run_show("stock_forecast", json!({})),
+            "stock.planning" => f.form("stock_item_planning", &[]),
+            "stock.calendar" => f.form("stock_calendar", &[]),
             "stock.drain" => f.run(
                 f.t("Bus prüfen", "Drain inbox"),
                 "stock_inbox_drain",
@@ -982,6 +1000,9 @@ mod tests {
         ),
         ("stock_writedown", "Stock > Write-down (Niederstwert)..."),
         ("stock_reorder_plan", "Low Stock view Reorder plan button"),
+        ("stock_forecast", "Stock > Days of cover and order dates"),
+        ("stock_item_planning", "Stock > Reorder settings..."),
+        ("stock_calendar", "Stock > Holidays and seasons..."),
         ("stock_scan", "Inventory view USB-HID Barcode/EAN Scan bar"),
     ];
 

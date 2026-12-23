@@ -30,4 +30,7 @@ is out of date. Every tool is also a CLI verb (`stockcraft --help`). Dotted name
 | `stock_expiring_lots` | List active lots expiring within N days (MHD alert). | - | `within_days` |
 | `stock_writedown` | Niederstwertprinzip: write down unit cost to a lower market value and emit adjustment. | `sku`, `new_cost_cents` | `reason` |
 | `stock_reorder_plan` | Generate reorder suggestions for all SKUs at or below Meldebestand. | - | `emit_bus` |
+| `stock_forecast` | Days of cover per item from the sales history: daily rate, the day the stock runs out, the day to order by and a proposed quantity. Most urgent first. Status is out, order_now, order_soon, fine, no_sales or too_new (in stock on fewer than 7 days: no rate yet, nothing proposed). Season and campaigns are not yet considered. | - | `sku` |
+| `stock_item_planning` | Read an item's reorder settings (lead time, pack size, supplier, days one order should cover, safety days, purpose, group). Fields that are given are changed first. | `sku` | `cover_days`, `group`, `lead_time_days`, `pack_size`, `purpose`, `safety_days`, `supplier` |
+| `stock_calendar` | Nationwide public holidays and shopping seasons (Easter, Mother's Day, Advent, Christmas) of Austria or Germany for a year. School holidays are not included. | - | `country`, `year` |
 | `stock_scan` | USB-HID barcode/EAN or SKU scan: lookup, receive, or issue by code. | `code` | `action`, `qty`, `reference`, `unit_cost_cents` |

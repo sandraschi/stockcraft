@@ -209,6 +209,36 @@ pub fn tools() -> Vec<Value> {
             &[],
         ),
         tool(
+            "stock_forecast",
+            "Days of cover per item from the sales history: daily rate, the day the stock runs out, the day to order by and a proposed quantity. Most urgent first. Status is out, order_now, order_soon, fine, no_sales or too_new (in stock on fewer than 7 days: no rate yet, nothing proposed). Season and campaigns are not yet considered.",
+            json!({ "sku": { "type": "string", "description": "One item; all items when left out." } }),
+            &[],
+        ),
+        tool(
+            "stock_item_planning",
+            "Read an item's reorder settings (lead time, pack size, supplier, days one order should cover, safety days, purpose, group). Fields that are given are changed first.",
+            json!({
+                "sku": { "type": "string" },
+                "lead_time_days": { "type": "integer" },
+                "pack_size": { "type": "integer" },
+                "supplier": { "type": "string" },
+                "cover_days": { "type": "integer" },
+                "safety_days": { "type": "integer" },
+                "purpose": { "type": "string", "enum": ["sale", "part", "consumable"] },
+                "group": { "type": "string" }
+            }),
+            &["sku"],
+        ),
+        tool(
+            "stock_calendar",
+            "Nationwide public holidays and shopping seasons (Easter, Mother's Day, Advent, Christmas) of Austria or Germany for a year. School holidays are not included.",
+            json!({
+                "country": { "type": "string", "enum": ["AT", "DE"] },
+                "year": { "type": "integer" }
+            }),
+            &[],
+        ),
+        tool(
             "stock_scan",
             "USB-HID barcode/EAN or SKU scan: lookup, receive, or issue by code.",
             json!({

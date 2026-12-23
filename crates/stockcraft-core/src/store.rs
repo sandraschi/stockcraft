@@ -148,6 +148,7 @@ impl Store {
             );
             ",
         )?;
+        self.conn.execute_batch(crate::forecast::PLANNING_TABLE)?;
         Ok(())
     }
 

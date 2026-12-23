@@ -2,7 +2,11 @@
 //! moving-average valuation in integer cents, *Inventur* (stocktake), and `craft-biz` bus.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod calendar;
 mod command;
+mod forecast;
+#[cfg(test)]
+mod forecast_tests;
 mod inbox;
 mod model;
 mod store;
@@ -11,7 +15,9 @@ mod tests;
 mod tools;
 mod warehouse;
 
+pub use calendar::{calendar, easter_sunday, CalendarDay};
 pub use command::{dispatch, Command, Ctx};
+pub use forecast::{ForecastLine, Planning};
 pub use inbox::inbox_drain;
 pub use model::{
     InventurLine, Item, Lot, Movement, PickLine, PickLineInput, PickList, ReorderItem,
