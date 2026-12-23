@@ -4,7 +4,7 @@
 
 If your small business sells physical products, spare parts, or kits, you need to know two things at all times: what is actually sitting on the shelf right now, and what is about to run out before you disappoint a customer.
 
-**StockCraft** is a local-first, offline-friendly inventory and light warehouse ledger. It tracks your catalog of items, incoming deliveries, outgoing sales, returns, and low-stock alerts on your own computer — replacing expensive cloud inventory subscriptions with one fast, reliable local ledger that connects cleanly to your shop and invoicing apps.
+**StockCraft** is a local-first, offline-friendly inventory and light warehouse ledger. It tracks your catalog of items, incoming deliveries, outgoing sales, returns, and low-stock alerts on your own computer - replacing expensive cloud inventory subscriptions with one fast, reliable local ledger that connects cleanly to your shop and invoicing apps.
 
 **What StockCraft deliberately does not do:** It is built for small workshops, studios, and online shops, not giant multi-continent logistics warehouses, and it never places supplier purchase orders without your confirmation.
 
