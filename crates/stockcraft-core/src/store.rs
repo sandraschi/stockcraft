@@ -149,6 +149,31 @@ impl Store {
             ",
         )?;
         self.conn.execute_batch(crate::forecast::PLANNING_TABLE)?;
+        self.conn
+            .execute_batch(craft_biz::bus::APPLIED_EVENTS_TABLE)?;
+        Ok(())
+    }
+
+    /// Whether a bus event with this id has already changed the stock.
+    pub(crate) fn bus_event_applied(&self, event_id: &str) -> Result<bool> {
+        let found: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT 1 FROM bus_applied_events WHERE event_id = ?1",
+                params![event_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(found.is_some())
+    }
+
+    /// Records a bus event as applied. Call it in the same write as the
+    /// event's changes.
+    pub(crate) fn mark_bus_event_applied(&self, event_id: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO bus_applied_events (event_id, applied_at) VALUES (?1, ?2)",
+            params![event_id, Utc::now().to_rfc3339()],
+        )?;
         Ok(())
     }
 

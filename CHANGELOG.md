@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- A shop sale, return or pick-list request from the bus changes the stock at most once. The event's id is saved in the same write as its changes (table `bus_applied_events`), so an event that is still waiting after a lost acknowledgement, or that a second program picks up, is only acknowledged. `stock_inbox_drain` reports `repeated` for those and `unsettled` for ids it could not move out of the inbox. craft-biz and craft-biz-ui are at v0.3.10.
 - New: days of cover. `stockcraft forecast` (tool `stock_forecast`, Stock > Days of cover and order dates) shows per item the units sold per day, the day the stock runs out, the day to order by and a proposed quantity in whole packs, most urgent first. The rate counts only days on which the item was in stock, and reversed issues are not sales. An item in stock on fewer than 7 days gets no rate and no proposal. Season and campaigns are not considered yet.
 - New: reorder settings per item, `stockcraft item-planning` (tool `stock_item_planning`): lead time, pack size, supplier, days one order should cover, safety days, purpose (sale, part, consumable) and group.
 - New: `stockcraft calendar` (tool `stock_calendar`): nationwide public holidays and shopping seasons of Austria and Germany for a year, with Easter computed. School holidays and holidays of single federal states are not included.

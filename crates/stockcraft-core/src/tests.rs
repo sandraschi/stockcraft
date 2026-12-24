@@ -1,4 +1,4 @@
-use crate::inbox::apply_channel_event;
+use crate::inbox::apply_channel_lines;
 use crate::*;
 use chrono::Utc;
 use craft_biz::bus::{Bus, Event};
@@ -75,6 +75,7 @@ fn a_shop_sale_that_fails_on_its_second_line_moves_no_line() -> Result<()> {
     )?;
     let ev = Event {
         id: "ev-1".into(),
+        version: craft_biz::bus::EVENT_VERSION,
         kind: "channel.sale_committed".into(),
         source: "webshopcraft".into(),
         payload: json!({ "order_no": "W-1", "lines": [
@@ -83,7 +84,8 @@ fn a_shop_sale_that_fails_on_its_second_line_moves_no_line() -> Result<()> {
         created: Utc::now().to_rfc3339(),
         error: None,
     };
-    assert!(apply_channel_event(&store, &ev).is_err());
+    let applied = store.write_with(|| apply_channel_lines(&store, &ev), |e| e.to_string());
+    assert!(applied.is_err());
     assert_eq!(store.get_item("A")?.qty_on_hand, 5);
     assert_eq!(store.get_item("B")?.qty_on_hand, 5);
     Ok(())
@@ -259,6 +261,56 @@ fn inbox_drain_consumes_bus_events() -> Result<()> {
     let lists = store.list_pick_lists()?;
     assert_eq!(lists.len(), 1);
     assert_eq!(lists[0].reference, "INV-2026-01");
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// A sale whose acknowledgement was lost is still waiting in the inbox. It
+/// must not leave the stock a second time.
+#[test]
+fn inbox_drain_applies_a_sale_only_once() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!(
+        "stockcraft-once-test-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let store = Store::open_in_memory()?;
+    store.upsert_item("MUG-01", "Mug", "", "pc", "A-01", 0, "1600")?;
+    store.receive("MUG-01", 10, 400, "PO-1")?;
+    let bus = Bus::new(&dir);
+    let sale = json!({"order_no": "W-1", "items": [{"sku": "MUG-01", "qty": 2}]});
+    let ev = bus
+        .emit("webshopcraft", "stockcraft", "channel.sale_committed", sale)
+        .map_err(|e| StockError::Invalid(e.to_string()))?;
+    let ctx = Ctx {
+        store: &store,
+        bus: Some(&bus),
+    };
+    // The state after a lost acknowledgement: applied and recorded, still waiting.
+    store.write(|| {
+        store.issue("MUG-01", 2, "webshopcraft W-1")?;
+        store.mark_bus_event_applied(&ev.id)
+    })?;
+    let out = dispatch(&ctx, Command::InboxDrain)?;
+    assert_eq!(out["repeated"], 1);
+    assert_eq!(out["drained"], 0);
+    assert_eq!(store.get_item("MUG-01")?.qty_on_hand, 8);
+    // A fresh sale is recorded by the drain itself, so it too is safe to see again.
+    let second = json!({"order_no": "W-2", "items": [{"sku": "MUG-01", "qty": 1}]});
+    let ev2 = bus
+        .emit(
+            "webshopcraft",
+            "stockcraft",
+            "channel.sale_committed",
+            second,
+        )
+        .map_err(|e| StockError::Invalid(e.to_string()))?;
+    let out = dispatch(&ctx, Command::InboxDrain)?;
+    assert_eq!(out["drained"], 1);
+    assert!(store.bus_event_applied(&ev2.id)?);
+    assert_eq!(store.get_item("MUG-01")?.qty_on_hand, 7);
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }

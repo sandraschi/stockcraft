@@ -1,7 +1,7 @@
 //! Events from the craft bus: pick lists, shop sales and returns.
 
 use crate::command::Ctx;
-use crate::{PickLineInput, Result, StockError, Store, APP};
+use crate::{PickLineInput, PickList, Result, StockError, Store, APP};
 use craft_biz::bus::Event;
 use serde_json::{json, Value};
 
@@ -37,73 +37,77 @@ fn parse_bus_lines(payload: &Value) -> std::result::Result<Vec<PickLineInput>, S
 
 pub fn inbox_drain(ctx: &Ctx<'_>) -> Result<Value> {
     let Some(bus) = ctx.bus else {
-        return Ok(json!({ "drained": 0, "rejected": 0, "pick_lists": [] }));
+        return Ok(json!({ "drained": 0, "repeated": 0, "rejected": 0, "pick_lists": [] }));
     };
-    let pending = bus
-        .pending(APP)
-        .map_err(|e| StockError::Invalid(format!("bus pending: {e}")))?;
-    let mut drained = 0usize;
-    let mut rejected = 0usize;
+    let store = ctx.store;
     let mut created = Vec::new();
     let mut moves = 0usize;
-    for ev in pending {
-        match ev.kind.as_str() {
-            "channel.sale_committed" | "channel.return_restocked" => {
-                match apply_channel_event(ctx.store, &ev) {
-                    Ok(n) => {
-                        let _ = bus.ack(APP, &ev.id);
-                        drained += 1;
-                        moves += n;
-                    }
-                    Err(reason) => {
-                        let _ = bus.reject(APP, &ev.id, &reason);
-                        rejected += 1;
-                    }
+    let report = bus
+        .drain_once(
+            APP,
+            |id| store.bus_event_applied(id).map_err(|e| e.to_string()),
+            |ev| {
+                // The event's changes and its id are one write: after a crash
+                // the event is applied and recorded, or neither.
+                let applied = store.write_with(
+                    || {
+                        let applied = apply_event(store, ev)?;
+                        store
+                            .mark_bus_event_applied(&ev.id)
+                            .map_err(|e| e.to_string())?;
+                        Ok(applied)
+                    },
+                    |e| e.to_string(),
+                )?;
+                match applied {
+                    Applied::Moves(n) => moves += n,
+                    Applied::PickList(pl) => created.push(*pl),
+                    Applied::Nothing => {}
                 }
-            }
-            // Reservations are informational: stock moves when the sale commits.
-            "channel.stock_reserved" => {
-                let _ = bus.ack(APP, &ev.id);
-                drained += 1;
-            }
-            "invoice.issued" | "bom.exported" => match parse_bus_lines(&ev.payload) {
-                Ok(lines) => {
-                    let reference = ev
-                        .payload
-                        .get("reference")
-                        .or_else(|| ev.payload.get("invoice_no"))
-                        .or_else(|| ev.payload.get("bom_id"))
-                        .and_then(Value::as_str)
-                        .unwrap_or(&ev.id);
-                    match ctx.store.create_pick_list(&ev.source, reference, &lines) {
-                        Ok(pl) => {
-                            let _ = bus.ack(APP, &ev.id);
-                            drained += 1;
-                            created.push(pl);
-                        }
-                        Err(e) => {
-                            let _ = bus.reject(APP, &ev.id, &e.to_string());
-                            rejected += 1;
-                        }
-                    }
-                }
-                Err(reason) => {
-                    let _ = bus.reject(APP, &ev.id, &reason);
-                    rejected += 1;
-                }
+                Ok(())
             },
-            other => {
-                let _ = bus.reject(APP, &ev.id, &format!("unsupported event kind '{other}'"));
-                rejected += 1;
-            }
-        }
-    }
+        )
+        .map_err(|e| StockError::Invalid(format!("bus drain: {e}")))?;
     Ok(json!({
-        "drained": drained,
-        "rejected": rejected,
+        "drained": report.applied,
+        "repeated": report.repeated,
+        "rejected": report.rejected,
+        "unsettled": report.unsettled,
         "pick_lists": created,
         "stock_moves": moves,
     }))
+}
+
+/// What one bus event changed.
+enum Applied {
+    Moves(usize),
+    PickList(Box<PickList>),
+    Nothing,
+}
+
+fn apply_event(store: &Store, ev: &Event) -> std::result::Result<Applied, String> {
+    match ev.kind.as_str() {
+        "channel.sale_committed" | "channel.return_restocked" => {
+            apply_channel_lines(store, ev).map(Applied::Moves)
+        }
+        // Reservations are informational: stock moves when the sale commits.
+        "channel.stock_reserved" => Ok(Applied::Nothing),
+        "invoice.issued" | "bom.exported" => {
+            let lines = parse_bus_lines(&ev.payload)?;
+            let reference = ev
+                .payload
+                .get("reference")
+                .or_else(|| ev.payload.get("invoice_no"))
+                .or_else(|| ev.payload.get("bom_id"))
+                .and_then(Value::as_str)
+                .unwrap_or(&ev.id);
+            store
+                .create_pick_list(&ev.source, reference, &lines)
+                .map(|pl| Applied::PickList(Box::new(pl)))
+                .map_err(|e| e.to_string())
+        }
+        other => Err(format!("unsupported event kind '{other}'")),
+    }
 }
 
 /// Lines of a shop sale or return: a `lines` or `items` array, or one `sku`
@@ -157,13 +161,9 @@ fn channel_reference(ev: &Event) -> String {
 /// (goods back in at the current average cost). Every line is checked first,
 /// so an unknown SKU or a shortfall moves nothing and the event is rejected
 /// with the counts; fix the stock and retry it. Returns the movements made.
-pub(crate) fn apply_channel_event(store: &Store, ev: &Event) -> std::result::Result<usize, String> {
-    // One write for the whole event: a failure on a later line leaves no
-    // earlier line of it in the stock.
-    store.write_with(|| apply_channel_lines(store, ev), |e| e.to_string())
-}
-
-fn apply_channel_lines(store: &Store, ev: &Event) -> std::result::Result<usize, String> {
+/// Call it inside a write: a failure on a later line then leaves no earlier
+/// line of the event in the stock.
+pub(crate) fn apply_channel_lines(store: &Store, ev: &Event) -> std::result::Result<usize, String> {
     let lines = channel_lines(store, &ev.payload)?;
     let reference = channel_reference(ev);
     let mut need: std::collections::BTreeMap<&str, i64> = std::collections::BTreeMap::new();
